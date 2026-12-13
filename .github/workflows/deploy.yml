@@ -10,6 +10,6 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
-      - run: supabase functions deploy send-email-hook --project-ref pykhpekuzasicopdfhud --no-verify-jwt
+      - run: supabase functions deploy send-email-hook --project-ref pykhpekuzasicopdfhud --no-verify-jwt --use-api
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
