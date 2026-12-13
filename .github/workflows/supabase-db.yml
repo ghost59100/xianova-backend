@@ -1,0 +1,37 @@
+name: Supabase DB Query
+
+on:
+  workflow_dispatch:
+    inputs:
+      sql_file:
+        description: SQL file to execute
+        required: false
+        default: ""
+      sql:
+        description: Inline SQL to execute
+        required: false
+        default: ""
+      read_only:
+        description: Execute read-only
+        type: boolean
+        default: false
+
+jobs:
+  query:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute SQL
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: pykhpekuzasicopdfhud
+          SQL_READ_ONLY: ${{ inputs.read_only }}
+          SQL_FILE: ${{ inputs.sql_file }}
+          SQL_INPUT: ${{ inputs.sql }}
+        run: |
+          if [ -n "$SQL_FILE" ]; then
+            node scripts/db-sql.mjs "$SQL_FILE"
+          else
+            printf '%s' "$SQL_INPUT" > /tmp/query.sql
+            node scripts/db-sql.mjs /tmp/query.sql
+          fi
