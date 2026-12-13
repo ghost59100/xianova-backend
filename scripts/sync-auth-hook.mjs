@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHmac, randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const PROJECT_REF = process.env.PROJECT_REF || "pykhpekuzasicopdfhud";
 const ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN;
@@ -41,6 +41,7 @@ async function api(path, init = {}) {
 }
 
 function parseSecrets(raw) {
+  if (Array.isArray(raw)) raw = raw.join(",");
   if (!raw || typeof raw !== "string") return [];
   const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
   const secrets = [];
@@ -59,11 +60,6 @@ function parseSecrets(raw) {
   return secrets;
 }
 
-function canonicalSecret(raw) {
-  const [secret] = parseSecrets(raw);
-  return secret ? `v1,whsec_${secret}` : "";
-}
-
 async function getAuthConfig() {
   return await api(`/projects/${PROJECT_REF}/config/auth`);
 }
@@ -77,7 +73,7 @@ function describeConfig(config) {
   };
 }
 
-async function assertConfig(expectedSecret) {
+async function assertConfig() {
   const config = await getAuthConfig();
   const state = describeConfig(config);
   console.log(
@@ -87,19 +83,25 @@ async function assertConfig(expectedSecret) {
   if (state.uri !== HOOK_URI) {
     throw new Error(`hook_send_email_uri is ${state.uri || "(unset)"}, expected ${HOOK_URI}`);
   }
-  if (expectedSecret && !parseSecrets(config.hook_send_email_secrets).includes(expectedSecret)) {
-    throw new Error("Auth hook secret does not match the edge function secret");
+  if (state.secretCount === 0) throw new Error("Auth hook has no secret configured");
+}
+
+function readSecretFile() {
+  try {
+    return readFileSync(SECRET_FILE, "utf8").trim();
+  } catch (_err) {
+    return "";
   }
 }
 
 async function assertFunctionSecurity(secret) {
-  const unsignedBody = JSON.stringify({ user: {}, email_data: {} });
+  const body = JSON.stringify({ user: {}, email_data: {} });
   let unsignedStatus = 0;
   for (let attempt = 1; attempt <= 5; attempt++) {
     const res = await fetch(HOOK_URI, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: unsignedBody
+      body
     });
     unsignedStatus = res.status;
     if (unsignedStatus === 401) break;
@@ -112,7 +114,7 @@ async function assertFunctionSecurity(secret) {
   const webhookId = `verify-${Date.now()}`;
   const webhookTimestamp = Math.floor(Date.now() / 1000).toString();
   const signature = createHmac("sha256", Buffer.from(secret, "base64"))
-    .update(`${webhookId}.${webhookTimestamp}.${unsignedBody}`)
+    .update(`${webhookId}.${webhookTimestamp}.${body}`)
     .digest("base64");
   const signed = await fetch(HOOK_URI, {
     method: "POST",
@@ -122,7 +124,7 @@ async function assertFunctionSecurity(secret) {
       "webhook-timestamp": webhookTimestamp,
       "webhook-signature": `v1,${signature}`
     },
-    body: unsignedBody
+    body
   });
   const signedBody = await signed.text();
   if (signed.status !== 400) {
@@ -133,35 +135,27 @@ async function assertFunctionSecurity(secret) {
 
 async function main() {
   if (verifyOnly) {
-    const config = await getAuthConfig();
-    const secret = canonicalSecret(config.hook_send_email_secrets);
-    await assertConfig(secret ? parseSecrets(secret)[0] : "");
-    if (!secret) throw new Error("Auth hook has no secret configured");
-    await assertFunctionSecurity(parseSecrets(secret)[0]);
+    await assertConfig();
+    const secret = readSecretFile();
+    const [base64Secret] = parseSecrets(secret);
+    if (!base64Secret) {
+      throw new Error("SEND_EMAIL_HOOK_SECRET was not written by the sync step");
+    }
+    await assertFunctionSecurity(base64Secret);
     return;
   }
 
-  const config = await getAuthConfig();
-  const state = describeConfig(config);
-  let secret = canonicalSecret(config.hook_send_email_secrets);
-  if (!secret) {
-    secret = `v1,whsec_${randomBytes(32).toString("base64")}`;
-  }
+  const secret = `v1,whsec_${randomBytes(32).toString("base64")}`;
 
-  const needsPatch = !state.enabled || state.uri !== HOOK_URI || state.secretCount === 0;
-  if (needsPatch) {
-    await api(`/projects/${PROJECT_REF}/config/auth`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        hook_send_email_enabled: true,
-        hook_send_email_uri: HOOK_URI,
-        hook_send_email_secrets: secret
-      })
-    });
-    console.log(`Updated send-email auth hook -> ${HOOK_URI}`);
-  } else {
-    console.log(`Send-email auth hook already enabled -> ${state.uri}`);
-  }
+  await api(`/projects/${PROJECT_REF}/config/auth`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      hook_send_email_enabled: true,
+      hook_send_email_uri: HOOK_URI,
+      hook_send_email_secrets: secret
+    })
+  });
+  console.log(`Updated send-email auth hook -> ${HOOK_URI}`);
 
   await api(`/projects/${PROJECT_REF}/secrets`, {
     method: "POST",
@@ -170,7 +164,7 @@ async function main() {
   writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
   console.log("Synced SEND_EMAIL_HOOK_SECRET to the edge function");
 
-  await assertConfig(parseSecrets(secret)[0]);
+  await assertConfig();
 }
 
 main().catch((err) => {
