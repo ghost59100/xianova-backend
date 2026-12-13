@@ -7,6 +7,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Sync Send Email Auth Hook
+        run: node scripts/sync-auth-hook.mjs
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: pykhpekuzasicopdfhud
       - run: npx --yes supabase@latest functions deploy send-email-hook --project-ref pykhpekuzasicopdfhud --no-verify-jwt --use-api --yes
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      - name: Verify Send Email Auth Hook
+        run: node scripts/sync-auth-hook.mjs --verify
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: pykhpekuzasicopdfhud
